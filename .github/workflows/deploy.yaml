@@ -1,0 +1,47 @@
+name: Deploy n8n to GCP
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch: # Allows running manually from the Actions tab
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Copy docker-compose via SCP
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.GCP_VM_IP }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_SSH_PRIVATE_KEY }}
+          source: "docker-compose.yml"
+          target: "/tmp"
+
+      - name: Execute Docker Compose via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.GCP_VM_IP }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_SSH_PRIVATE_KEY }}
+          script: |
+            # Securely move compose file and generate .env with root privileges
+            sudo mv /tmp/docker-compose.yml /opt/n8n/docker-compose.yml
+            cd /opt/n8n
+            
+            echo "DOMAIN=${{ secrets.DOMAIN }}" | sudo tee .env > /dev/null
+            sudo chown 1000:1000 docker-compose.yml .env
+            
+            # Update and boot the containers
+            sudo docker compose pull
+            sudo docker compose up -d
+            
+            # Prune old images to prevent hitting the 30GB disk limit
+            sudo docker image prune -a -f
