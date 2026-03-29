@@ -8,3 +8,4 @@ terraform.tfstate
 terraform.tfstate.backup
 *.tfvars
 backend_override.tf
+gcp-key.json

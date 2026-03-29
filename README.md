@@ -1,6 +1,6 @@
 # Automated & Free n8n on Google Cloud
 
-This repository provides a 100% automated, production-ready, and entirely free `n8n` deployment stack using **Google Cloud Platform (GCP)**, **Terraform**, **Docker Compose**, and **GitHub Actions**.
+This repository provides a 100% automated and entirely free `n8n instance` deployment stack using **Google Cloud Platform (GCP)**, **Terraform**, **Docker Compose**, and **GitHub Actions**.
 
 Here is why this stack works great for personal projects:
 
@@ -66,6 +66,8 @@ Here’s how to set it up:
 
    *(Your browser will open to grant access)*
 
+   > TIP: If you prefer a 100% automated cloud-only approach, skip this section and see the [Advanced: Option B](#advanced-full-gitops-infrastructure-option-b) instructions below.
+
 2. **Initialize and Apply:** Navigate into the repository folder and run:
 
    ```bash
@@ -89,20 +91,39 @@ Once Terraform finishes, it's time to let GitHub deploy `n8n` and `Caddy`.
 
 Here is the process:
 
-1. **Add GitHub Secrets:** Go to your GitHub Repository -> **Settings** -> **Secrets and variables** -> **Actions** and create these 4 secrets:
+1. **Add GitHub Secrets:** Go to your GitHub Repository -> **Settings** -> **Secrets and variables** -> **Actions** and create these 3 secrets:
 
-   - `DOMAIN`: Exactly your full DuckDNS domain (e.g., `my-n8n-setup.duckdns.org`).
-   - `GCP_VM_IP`: Also exactly your DuckDNS domain. *We use the domain instead of the numeric IP so deployments never break if Google restarts the server.*
+   - `DOMAIN`: Exactly your full DuckDNS domain (e.g., `my-n8n-setup.duckdns.org`). *We use the domain as the connection address so deployments never break if Google restarts the server and changes the IP.*
    - `GCP_VM_USER`: The username of your Google Cloud server (usually your email alias).
-   - `GCP_SSH_PRIVATE_KEY`: Your private SSH key used to log into the VM.
+   - `GCP_SSH_PRIVATE_KEY`: Your private SSH key. (See instructions below on how to generate it).
 
 2. **Deploy via Git:** Simply push these files to the `main` branch:
 
-   ```bash
-   git add .
-   git commit -m "Initial n8n deployment"
-   git push origin main
-   ```
+```bash
+git add .
+git commit -m "Initial n8n deployment"
+git push origin main
+```
+
+### How to get your GCP_SSH_PRIVATE_KEY
+
+To allow GitHub to log into your server, follow these steps:
+
+1. **Generate the key:** In your local terminal, run (replace with your Project ID):
+
+```bash
+gcloud compute ssh n8n-vm --project=YOUR_PROJECT_ID --zone=us-east1-b --command="exit"
+```
+
+2. **Retrieve the private key:** Run the following command and copy the **entire** output:
+
+```bash
+cat ~/.ssh/google_compute_engine
+```
+
+3. **Paste into GitHub:** Add the copied text as the value for the `GCP_SSH_PRIVATE_KEY` secret.
+
+---
 
 GitHub Actions will instantly log into your server securely, dynamically generate the environment variables, pull the latest Caddy and n8n Docker images, and launch your encrypted application.
 
@@ -114,13 +135,37 @@ Wait 60 seconds for the SSL certificates to generate, and visit `https://YOUR_DO
 
 If you are an advanced DevOps engineer and explicitly do not want to run Terraform locally, this repository includes an optional fully automated workflow: `.github/workflows/terraform.yaml`.
 
-Before using it, you must manually create a Google Cloud Storage (GCS) bucket to harbor your Terraform Remote State memory. You can create one instantly using your terminal:
+### Step 1: Create the Terraform State Bucket
+
+You must manually create a Google Cloud Storage (GCS) bucket to harbor your Terraform Remote State memory:
 
 ```bash
 gcloud storage buckets create gs://YOUR_GCP_PROJECT_ID-tf-state --project=YOUR_GCP_PROJECT_ID --location=us-east1
 ```
 
-Once created, supply these additional GitHub Secrets to use the manual Terraform button in the Actions tab:
+### Step 2: Create the Service Account
 
-- `GCP_TF_SERVICE_ACCOUNT_KEY`: The raw JSON key of a highly privileged GCP Service Account.
+Run this copy-paste block to securely create a Service Account with **Least Privilege** access and download the JSON key:
+
+```bash
+# 1. Create the Service Account
+gcloud iam service-accounts create n8n-terraform-sa --display-name="n8n Terraform Service Account"
+
+# 2. Assign the exact roles needed (Principle of Least Privilege)
+for ROLE in "roles/compute.admin" "roles/iam.serviceAccountUser" "roles/storage.objectAdmin"; do
+  gcloud projects add-iam-policy-binding YOUR_GCP_PROJECT_ID \
+    --member="serviceAccount:n8n-terraform-sa@YOUR_GCP_PROJECT_ID.iam.gserviceaccount.com" \
+    --role="$ROLE"
+done
+
+# 3. Generate and download the JSON key
+gcloud iam service-accounts keys create gcp-key.json \
+  --iam-account="n8n-terraform-sa@YOUR_GCP_PROJECT_ID.iam.gserviceaccount.com"
+```
+
+### Step 3: Configure GitHub Secrets
+
+Supply these additional GitHub Secrets to use the manual Terraform button in the Actions tab:
+
+- `GCP_TF_SERVICE_ACCOUNT_KEY`: The raw content of the `gcp-key.json` file you just downloaded. Run `cat gcp-key.json | pbcopy` (macOS) to copy it to your clipboard.
 - `GCP_TF_STATE_BUCKET`: The exact name of the bucket you just created (e.g., `YOUR_GCP_PROJECT_ID-tf-state`).
